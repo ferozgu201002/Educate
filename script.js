@@ -362,26 +362,73 @@ const FALLBACK_VIDEOS = [
   }
 ];
 
-function buildVideoEmbed(url) {
-  if (!url) return `<p class="meta">No video link provided.</p>`;
+function escapeHtmlVideo(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function getVideoEmbedInfo(url) {
+  if (!url) return { type: "none", embedUrl: "", sourceUrl: "", label: "No Link" };
   const clean = url.trim();
 
-  // YouTube (youtube.com/watch?v=..., youtu.be/..., youtube.com/shorts/...)
+  // YouTube
   const ytMatch = clean.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
   if (ytMatch) {
     const id = ytMatch[1];
-    return `<div class="video-wrapper"><iframe src="https://www.youtube.com/embed/${id}" allowfullscreen loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"></iframe></div>`;
+    return {
+      type: "iframe",
+      embedUrl: `https://www.youtube.com/embed/${id}?autoplay=1`,
+      sourceUrl: clean,
+      label: "YouTube Video"
+    };
   }
 
-  // Google Drive (drive.google.com/file/d/FILE_ID/view...)
+  // Google Drive
   const gdMatch = clean.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/) || clean.match(/drive\.google\.com\/.*[?&]id=([a-zA-Z0-9_-]+)/);
   if (gdMatch) {
     const id = gdMatch[1];
-    return `<div class="video-wrapper"><iframe src="https://drive.google.com/file/d/${id}/preview" allowfullscreen loading="lazy" allow="autoplay"></iframe></div>`;
+    return {
+      type: "iframe",
+      embedUrl: `https://drive.google.com/file/d/${id}/preview`,
+      sourceUrl: clean,
+      label: "Google Drive Video"
+    };
   }
 
   // Direct video file (.mp4, .webm, .ogg)
-  return `<div class="video-wrapper"><video controls preload="metadata"><source src="${clean}" />Your browser does not support embedded video playback.</video></div>`;
+  return {
+    type: "video",
+    embedUrl: clean,
+    sourceUrl: clean,
+    label: "Direct Video File"
+  };
+}
+
+function buildVideoEmbed(url, title = "Video Lecture") {
+  const info = getVideoEmbedInfo(url);
+  if (info.type === "none") {
+    return `<div class="video-wrapper" style="display:flex;align-items:center;justify-content:center;color:#cbd8d2;padding:1rem;text-align:center;">No video link provided.</div>`;
+  }
+  return `
+    <div class="video-wrapper video-gate" data-embed-type="${info.type}" data-embed-url="${escapeHtmlVideo(info.embedUrl)}" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0.65rem;padding:1.25rem;text-align:center;color:#ffffff;">
+      <div style="font-size:0.78rem;text-transform:uppercase;letter-spacing:0.06em;background:rgba(16,185,129,0.22);color:#6ee7b7;padding:0.25rem 0.65rem;border-radius:999px;">
+        ${escapeHtmlVideo(info.label)} Ready
+      </div>
+      <div style="font-size:0.95rem;font-weight:600;max-width:340px;">
+        ${escapeHtmlVideo(title)}
+      </div>
+      <div style="font-size:0.82rem;color:#cbd8d2;max-width:340px;">
+        Allow this video to load and play in the player?
+      </div>
+      <div style="display:flex;gap:0.5rem;flex-wrap:wrap;justify-content:center;margin-top:0.2rem;">
+        <button type="button" class="btn btn-primary btn-sm video-allow-btn">Allow &amp; Play</button>
+        <a href="${escapeHtmlVideo(info.sourceUrl)}" target="_blank" rel="noopener" class="btn btn-outline btn-sm">Open Source</a>
+      </div>
+    </div>
+  `;
 }
 
 async function fetchVideos() {
@@ -412,7 +459,7 @@ function renderVideos(videos) {
   container.innerHTML = videos.map(v => `
     <div class="card">
       <div>
-        ${buildVideoEmbed(v.VideoURL)}
+        ${buildVideoEmbed(v.VideoURL, v.Title)}
         <span class="badge">${v.Subject || "Lecture"}</span>
         <h3>${v.Title || "Untitled Video"}</h3>
         <div class="meta">${v.ClassLevel || "All Classes"}</div>
@@ -461,6 +508,22 @@ async function initVideosPage() {
     });
     renderVideos(filtered);
   }
+
+  grid.addEventListener("click", e => {
+    const btn = e.target.closest(".video-allow-btn");
+    if (!btn) return;
+    const gate = btn.closest(".video-gate");
+    if (!gate) return;
+    const type = gate.getAttribute("data-embed-type");
+    const embedUrl = gate.getAttribute("data-embed-url");
+    if (!embedUrl) return;
+
+    if (type === "video") {
+      gate.innerHTML = `<video controls autoplay preload="metadata" style="position:absolute;top:0;left:0;width:100%;height:100%;border:0;"><source src="${escapeHtmlVideo(embedUrl)}" />Your browser does not support embedded video playback.</video>`;
+    } else {
+      gate.innerHTML = `<iframe src="${escapeHtmlVideo(embedUrl)}" allowfullscreen allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" style="position:absolute;top:0;left:0;width:100%;height:100%;border:0;"></iframe>`;
+    }
+  });
 
   searchInput?.addEventListener("input", applyFilters);
   subjectSelect?.addEventListener("change", applyFilters);
