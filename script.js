@@ -135,7 +135,7 @@ function renderCourses(courses) {
       </div>
       <div>
         <div class="price">${c.Price || "Contact for fee"}</div>
-        <a class="btn btn-primary" href="register.html?course=${encodeURIComponent(c.Title || "")}">Register / Buy Now</a>
+        <a class="btn btn-primary" href="register.html?course=${encodeURIComponent(c.Title || "")}">Enquire &amp; Register</a>
       </div>
     </div>
   `).join("");
@@ -207,55 +207,119 @@ async function initRegisterPage() {
   const preselected = params.get("course");
   if (preselected) select.value = preselected;
 
+  const registerBtn = document.getElementById("btn-register-sheet");
+  const waBtn = document.getElementById("btn-enquire-whatsapp");
+  const statusBox = document.getElementById("register-status");
+  let lastSavedFingerprint = null;
+
+  function getFormData() {
+    return {
+      name: document.getElementById("reg-name").value.trim(),
+      studentClass: document.getElementById("reg-class").value.trim(),
+      phone: document.getElementById("reg-phone").value.trim(),
+      email: document.getElementById("reg-email").value.trim(),
+      course: select.value,
+      mode: document.getElementById("reg-mode").value,
+      notes: document.getElementById("reg-notes").value.trim()
+    };
+  }
+
+  function buildWhatsAppUrl(data, actionLabel = "register for") {
+    const msg =
+      `Hello Feroz Sir, I would like to ${actionLabel} a course:\n` +
+      `• Student Name: ${data.name}\n` +
+      `• Class: ${data.studentClass}\n` +
+      `• Course: ${data.course}\n` +
+      `• Mode: ${data.mode}\n` +
+      `• Phone: ${data.phone}\n` +
+      `• Email: ${data.email || "N/A"}\n` +
+      `• Notes: ${data.notes || "None"}`;
+    return `https://wa.me/919858829155?text=${encodeURIComponent(msg)}`;
+  }
+
+  function showStatus(text, isError = false, waUrl = "") {
+    if (!statusBox) return;
+    statusBox.style.display = "block";
+    statusBox.style.padding = "0.85rem 1rem";
+    statusBox.style.borderRadius = "8px";
+    statusBox.style.background = isError ? "#fee2e2" : "#d8ede4";
+    statusBox.style.color = isError ? "#991b1b" : "#0f3d2e";
+    statusBox.innerHTML =
+      `<div style="margin-bottom:${waUrl ? "0.65rem" : "0"};"><strong>${text}</strong></div>` +
+      (waUrl ? `<a href="${waUrl}" target="_blank" rel="noopener" class="btn btn-whatsapp btn-sm">Send Data via WhatsApp</a>` : "");
+  }
+
+  // Saves to Google Sheet ONCE per unique form submission (prevents duplicates)
+  async function saveToSheetOnce(data) {
+    if (!REGISTRATIONS_SCRIPT_URL) return { ok: false, duplicate: false };
+    const fingerprint = JSON.stringify(data);
+    if (fingerprint === lastSavedFingerprint) {
+      return { ok: true, duplicate: true };
+    }
+    try {
+      await fetch(REGISTRATIONS_SCRIPT_URL, {
+        method: "POST",
+        mode: "no-cors",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: fingerprint
+      });
+      lastSavedFingerprint = fingerprint;
+      return { ok: true, duplicate: false };
+    } catch (err) {
+      console.warn("Could not save registration to Google Sheet:", err);
+      return { ok: false, duplicate: false };
+    }
+  }
+
+  // Button 1: Register -> Save directly to Google Sheet (no duplicate), show confirmation + WhatsApp option
   form.addEventListener("submit", async e => {
     e.preventDefault();
-    const submitBtn = form.querySelector('button[type="submit"]');
-    if (submitBtn) submitBtn.disabled = true;
+    if (registerBtn) {
+      registerBtn.disabled = true;
+      registerBtn.textContent = "Submitting...";
+    }
+    const data = getFormData();
+    const waUrl = buildWhatsAppUrl(data, "register for");
+    const result = await saveToSheetOnce(data);
 
-    const name = document.getElementById("reg-name").value.trim();
-    const studentClass = document.getElementById("reg-class").value.trim();
-    const phone = document.getElementById("reg-phone").value.trim();
-    const email = document.getElementById("reg-email").value.trim();
-    const course = select.value;
-    const mode = document.getElementById("reg-mode").value;
-    const notes = document.getElementById("reg-notes").value.trim();
-
-    // Save registration to Google Sheet via Apps Script Web App
-    if (REGISTRATIONS_SCRIPT_URL) {
-      try {
-        await fetch(REGISTRATIONS_SCRIPT_URL, {
-          method: "POST",
-          mode: "no-cors",
-          headers: { "Content-Type": "text/plain;charset=utf-8" },
-          body: JSON.stringify({
-            name,
-            studentClass,
-            course,
-            mode,
-            phone,
-            email,
-            notes
-          })
-        });
-      } catch (err) {
-        console.warn("Could not save registration to Google Sheet:", err);
-      }
+    if (result.ok) {
+      const msgText = result.duplicate
+        ? "Your details have already been saved. You can also send a copy via WhatsApp below."
+        : "Your registration details have been sent successfully! You can also send a copy via WhatsApp below.";
+      showStatus(msgText, false, waUrl);
+    } else {
+      showStatus("Could not send right now. Please try again or send your details via WhatsApp below.", true, waUrl);
     }
 
-    const msg =
-      `Hello Feroz Sir, I would like to register for a course:\n` +
-      `• Student Name: ${name}\n` +
-      `• Class: ${studentClass}\n` +
-      `• Course: ${course}\n` +
-      `• Mode: ${mode}\n` +
-      `• Phone: ${phone}\n` +
-      `• Email: ${email || "N/A"}\n` +
-      `• Notes: ${notes || "None"}`;
-
-    const waUrl = `https://wa.me/919858829155?text=${encodeURIComponent(msg)}`;
-    window.open(waUrl, "_blank");
-    if (submitBtn) submitBtn.disabled = false;
+    if (registerBtn) {
+      registerBtn.disabled = false;
+      registerBtn.textContent = "Register";
+    }
   });
+
+  // Button 2: Enquire on WhatsApp -> Auto-save to Google Sheet (only once) + open WhatsApp
+  if (waBtn) {
+    waBtn.addEventListener("click", async () => {
+      const data = getFormData();
+      if (!data.name || !data.studentClass || !data.phone) {
+        form.reportValidity();
+        return;
+      }
+      waBtn.disabled = true;
+      const result = await saveToSheetOnce(data);
+      const waUrl = buildWhatsAppUrl(data, "enquire about");
+      if (result.ok) {
+        const msgText = result.duplicate
+          ? "Opening WhatsApp with your details (already saved once to our records)."
+          : "Your details have been saved automatically! Opening WhatsApp...";
+        showStatus(msgText, false);
+      } else {
+        showStatus("Opening WhatsApp so you can send your enquiry directly.", true);
+      }
+      window.open(waUrl, "_blank");
+      waBtn.disabled = false;
+    });
+  }
 }
 
 document.addEventListener("DOMContentLoaded", () => {
